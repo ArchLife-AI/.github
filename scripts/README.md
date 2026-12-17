@@ -12,11 +12,14 @@ is green.
 
 `publish_eval_report.sh` publishes only `eval_report.json` to the orphan
 `eval-reports` branch. It refuses to run except for a `push` to `main`, and
-requires `GITHUB_TOKEN` and `GITHUB_REPOSITORY`. Keep
-`actions/checkout` configured with `persist-credentials: false`; the helper
-uses the token through a temporary Git askpass program and does not store it in
-repository configuration. Existing report branches are checked for orphan
-history and a single-file tree; an identical report is a successful no-op.
+requires `GITHUB_TOKEN` and `GITHUB_REPOSITORY`. Neither job uses
+`actions/checkout`; both fetch the exact event SHA anonymously with `git fetch`
+(`GIT_TERMINAL_PROMPT=0` and `-c credential.helper=`). The write token is passed
+only to the publish step, and the helper hands it only to the final push through
+a temporary Git askpass program while disabling credential helpers for every
+network operation; it does not store the token in repository configuration.
+Existing report branches are checked for orphan history and a single-file tree;
+an identical report is a successful no-op.
 
 See [`docs/EVAL_REPORT.md`](../docs/EVAL_REPORT.md) for the contract and
 copy-paste Actions wiring.
