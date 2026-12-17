@@ -1,0 +1,25 @@
+{
+  "testResults": [
+    {
+      "status": "passed",
+      "assertionResults": [
+        {
+          "status": "passed"
+        },
+        {
+          "status": "failed"
+        },
+        {
+          "status": "skipped"
+        },
+        {
+          "status": "todo"
+        }
+      ]
+    },
+    {
+      "status": "failed",
+      "assertionResults": []
+    }
+  ]
+}

@@ -145,7 +145,113 @@
           "required": [
             "notes"
           ]
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "failed": {
+                  "minimum": 1
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "status": {
+                  "const": "fail"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "pass"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "passed": {
+                  "minimum": 1
+                },
+                "failed": {
+                  "const": 0
+                },
+                "skipped": {
+                  "const": 0
+                },
+                "deselected": {
+                  "const": 0
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "partial"
+                }
+              }
+            },
+            "then": {
+              "allOf": [
+                {
+                  "properties": {
+                    "failed": {
+                      "const": 0
+                    }
+                  }
+                },
+                {
+                  "anyOf": [
+                    {
+                      "properties": {
+                        "skipped": {
+                          "minimum": 1
+                        }
+                      }
+                    },
+                    {
+                      "properties": {
+                        "deselected": {
+                          "minimum": 1
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "not_run"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "passed": {
+                  "const": 0
+                },
+                "failed": {
+                  "const": 0
+                },
+                "skipped": {
+                  "const": 0
+                },
+                "deselected": {
+                  "const": 0
+                }
+              }
+            }
+          }
+        ]
       }
     },
     "overall_status": {
@@ -157,10 +263,189 @@
       ]
     },
     "abstention": {
-      "type": [
-        "string",
-        "null"
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "null"
+        }
       ]
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "overall_status": {
+            "const": "pass"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "suites": {
+            "items": {
+              "properties": {
+                "status": {
+                  "const": "pass"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "overall_status": {
+            "const": "fail"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "suites": {
+            "contains": {
+              "properties": {
+                "status": {
+                  "const": "fail"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "overall_status": {
+            "const": "partial"
+          }
+        }
+      },
+      "then": {
+        "allOf": [
+          {
+            "properties": {
+              "suites": {
+                "contains": {
+                  "properties": {
+                    "status": {
+                      "enum": [
+                        "pass",
+                        "partial"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "properties": {
+              "suites": {
+                "contains": {
+                  "properties": {
+                    "status": {
+                      "enum": [
+                        "partial",
+                        "not_run"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "properties": {
+              "suites": {
+                "items": {
+                  "properties": {
+                    "status": {
+                      "enum": [
+                        "pass",
+                        "partial",
+                        "not_run"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "overall_status": {
+            "const": "not_run"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "suites": {
+            "items": {
+              "properties": {
+                "status": {
+                  "const": "not_run"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "suites": {
+            "items": {
+              "properties": {
+                "status": {
+                  "const": "pass"
+                }
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "overall_status": {
+            "const": "pass"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "suites": {
+            "items": {
+              "properties": {
+                "status": {
+                  "const": "not_run"
+                }
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "overall_status": {
+            "const": "not_run"
+          }
+        }
+      }
+    }
+  ]
 }

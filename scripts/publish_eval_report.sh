@@ -60,19 +60,44 @@ chmod 700 "$ASKPASS"
 export GIT_ASKPASS="$ASKPASS"
 export GIT_TERMINAL_PROMPT=0
 REMOTE_URL="https://github.com/${GITHUB_REPOSITORY}.git"
+SOURCE_SHA="$(git -C "$REPO_ROOT" rev-parse HEAD)"
 
 git -C "$REPO_ROOT" worktree add --detach "$WORKTREE" HEAD >/dev/null
 if git -C "$REPO_ROOT" ls-remote --exit-code "$REMOTE_URL" refs/heads/eval-reports >/dev/null 2>&1; then
   git -C "$WORKTREE" fetch "$REMOTE_URL" \
-    refs/heads/eval-reports:refs/remotes/publish/eval-reports
+    +refs/heads/eval-reports:refs/remotes/publish/eval-reports
   git -C "$WORKTREE" checkout -B eval-reports refs/remotes/publish/eval-reports
+  if [ "$(git -C "$WORKTREE" rev-parse --is-shallow-repository)" = "true" ]; then
+    git -C "$WORKTREE" fetch --unshallow "$REMOTE_URL" refs/heads/main
+  fi
+  EXISTING_FILES="$(git -C "$WORKTREE" ls-tree -r --name-only refs/remotes/publish/eval-reports)"
+  if [ "$EXISTING_FILES" != "eval_report.json" ]; then
+    printf 'Error: existing eval-reports branch must contain only eval_report.json.\n' >&2
+    exit 1
+  fi
+  if git -C "$WORKTREE" merge-base "$SOURCE_SHA" \
+    refs/remotes/publish/eval-reports >/dev/null 2>&1; then
+    printf 'Error: existing eval-reports branch is not orphaned from main.\n' >&2
+    exit 1
+  else
+    MERGE_BASE_STATUS=$?
+    if [ "$MERGE_BASE_STATUS" -ne 1 ]; then
+      printf 'Error: could not verify eval-reports branch ancestry.\n' >&2
+      exit 1
+    fi
+  fi
 else
   git -C "$WORKTREE" checkout --orphan eval-reports
   git -C "$WORKTREE" rm -rf --ignore-unmatch . >/dev/null
 fi
 
+rm -f "$WORKTREE/eval_report.json"
 cp "$REPORT_PATH" "$WORKTREE/eval_report.json"
 git -C "$WORKTREE" add -- eval_report.json
+if git -C "$WORKTREE" diff --cached --quiet -- eval_report.json; then
+  printf 'Evaluation report is unchanged; nothing to publish.\n'
+  exit 0
+fi
 git -C "$WORKTREE" -c user.name="github-actions[bot]" \
   -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
   commit -m "Publish evaluation report"

@@ -32,6 +32,10 @@ def _type_matches(value, expected):
 
 
 def _matches_schema(value, schema):
+    if "allOf" in schema and not all(
+        _matches_schema(value, option) for option in schema["allOf"]
+    ):
+        return False
     if "anyOf" in schema and not any(
         _matches_schema(value, option) for option in schema["anyOf"]
     ):
@@ -48,13 +52,26 @@ def _matches_schema(value, schema):
         return False
     if "enum" in schema and value not in schema["enum"]:
         return False
-    if "minimum" in schema and value < schema["minimum"]:
+    if (
+        "minimum" in schema
+        and isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and value < schema["minimum"]
+    ):
         return False
-    if "minLength" in schema and len(value) < schema["minLength"]:
+    if (
+        "minLength" in schema
+        and isinstance(value, str)
+        and len(value) < schema["minLength"]
+    ):
         return False
-    if "minItems" in schema and len(value) < schema["minItems"]:
+    if "minItems" in schema and isinstance(value, list) and len(value) < schema["minItems"]:
         return False
-    if "pattern" in schema and re.search(schema["pattern"], value) is None:
+    if (
+        "pattern" in schema
+        and isinstance(value, str)
+        and re.search(schema["pattern"], value) is None
+    ):
         return False
     if schema.get("format") == "date-time":
         try:
@@ -79,6 +96,11 @@ def _matches_schema(value, schema):
     if isinstance(value, list) and "items" in schema:
         if not all(_matches_schema(item, schema["items"]) for item in value):
             return False
+    if "contains" in schema and (
+        not isinstance(value, list)
+        or not any(_matches_schema(item, schema["contains"]) for item in value)
+    ):
+        return False
 
     condition = schema.get("if")
     if condition is not None and _matches_schema(value, condition):
@@ -270,8 +292,13 @@ def _parse_args(argv):
     parser.add_argument("--junit-xml", help="pytest JUnit XML output")
     parser.add_argument("--jest-json", help="Jest/Vitest JSON summary")
     parser.add_argument(
-        "--pytest-deselected", type=int, default=0,
+        "--pytest-deselected",
+        type=int,
         help="deselected count reported by pytest (JUnit XML omits this count)",
+    )
+    parser.add_argument(
+        "--pytest-deselected-file",
+        help="JSON file written by pytest_eval_report_plugin",
     )
     parser.add_argument("--pytest-notes", help="explain pytest skips/deselections")
     parser.add_argument("--jest-notes", help="explain Jest/Vitest skips/deselections")
@@ -280,11 +307,12 @@ def _parse_args(argv):
     parser.add_argument("--ref", help="git ref (default: GITHUB_REF)")
     parser.add_argument("--runner-os", help="runner OS (default: RUNNER_OS)")
     parser.add_argument(
-        "--language", help="runner language (default: LANGUAGE, then Python)"
+        "--language",
+        help="runner language (default: EVAL_REPORT_LANGUAGE, then inferred)",
     )
     parser.add_argument(
         "--language-version",
-        help="language version (default: LANGUAGE_VERSION, then Python version)",
+        help="language version (default: EVAL_REPORT_LANGUAGE_VERSION, then Python version)",
     )
     parser.add_argument(
         "--abstention",
@@ -303,13 +331,59 @@ def _parse_args(argv):
     args = parser.parse_args(argv)
     if not args.junit_xml and not args.jest_json:
         parser.error("provide at least one of --junit-xml or --jest-json")
-    try:
-        _nonnegative_count(args.pytest_deselected, "--pytest-deselected")
-    except ValueError as exc:
-        parser.error(str(exc))
-    if args.pytest_deselected and not args.junit_xml:
-        parser.error("--pytest-deselected requires --junit-xml")
+    if args.junit_xml:
+        if args.pytest_deselected is not None and args.pytest_deselected_file:
+            parser.error("use only one pytest deselection-count input")
+        if args.pytest_deselected is None and not args.pytest_deselected_file:
+            parser.error(
+                "--junit-xml requires --pytest-deselected or "
+                "--pytest-deselected-file; JUnit does not record deselections"
+            )
+        if args.pytest_deselected is not None and args.pytest_deselected < 0:
+            parser.error("--pytest-deselected must be a non-negative integer")
+    elif args.pytest_deselected is not None or args.pytest_deselected_file:
+        parser.error("pytest deselection counts require --junit-xml")
+    if not args.abstention.strip():
+        parser.error("--abstention must be a non-empty string")
     return args
+
+
+def _read_deselected_count(args):
+    if not args.junit_xml:
+        return 0
+    if args.pytest_deselected is not None:
+        return _nonnegative_count(args.pytest_deselected, "--pytest-deselected")
+    with open(args.pytest_deselected_file, encoding="utf-8") as source:
+        summary = json.load(source)
+    if not isinstance(summary, dict) or set(summary) != {"deselected"}:
+        raise ValueError(
+            "pytest deselection file must contain only a 'deselected' count"
+        )
+    return _nonnegative_count(summary["deselected"], "deselected")
+
+
+def _runner_info(args):
+    language = (
+        args.language
+        or os.environ.get("EVAL_REPORT_LANGUAGE")
+        or ("Python" if args.junit_xml else "JavaScript")
+    )
+    language_version = (
+        args.language_version or os.environ.get("EVAL_REPORT_LANGUAGE_VERSION")
+    )
+    if not language_version:
+        if language.casefold() == "python":
+            language_version = platform.python_version()
+        else:
+            raise ValueError(
+                "language version is required for {}; pass --language-version "
+                "or set EVAL_REPORT_LANGUAGE_VERSION.".format(language)
+            )
+    return {
+        "os": args.runner_os or os.environ.get("RUNNER_OS") or platform.system(),
+        "language": language,
+        "language_version": language_version,
+    }
 
 
 def main(argv=None):
@@ -318,7 +392,9 @@ def main(argv=None):
         suites = []
         if args.junit_xml:
             suites.append(
-                _read_junit(args.junit_xml, args.pytest_deselected, args.pytest_notes)
+                _read_junit(
+                    args.junit_xml, _read_deselected_count(args), args.pytest_notes
+                )
             )
         if args.jest_json:
             suites.append(_read_test_json(args.jest_json, 0, args.jest_notes))
@@ -343,15 +419,7 @@ def main(argv=None):
                 .isoformat(timespec="seconds")
                 .replace("+00:00", "Z")
             ),
-            "runner": {
-                "os": args.runner_os or os.environ.get("RUNNER_OS") or platform.system(),
-                "language": args.language or os.environ.get("LANGUAGE") or "Python",
-                "language_version": (
-                    args.language_version
-                    or os.environ.get("LANGUAGE_VERSION")
-                    or platform.python_version()
-                ),
-            },
+            "runner": _runner_info(args),
             "suites": suites,
             "overall_status": overall_status,
             "abstention": args.abstention,

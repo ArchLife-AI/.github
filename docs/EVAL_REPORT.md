@@ -16,14 +16,24 @@ this repository's actual local pytest JUnit output; it is not a hosted CI result
 or both of `--junit-xml` (pytest JUnit XML) and `--jest-json` (Jest/Vitest JSON
 summary). It validates its output against the schema with a small built-in
 validator for the schema keywords used here. It counts test cases/assertions
-only from those inputs. JUnit XML does
-not include pytest deselections, so pass their actual runner-reported count via
-`--pytest-deselected`; never estimate or infer that number. Jest/Vitest pending,
+only from those inputs. JUnit XML does not include pytest deselections, so a
+JUnit input must be paired with `--pytest-deselected` or
+`--pytest-deselected-file`; never estimate or infer that number. The included
+`scripts/pytest_eval_report_plugin.py` writes the actual deselection count as
+JSON when `EVAL_REPORT_PYTEST_DESELECTED_FILE` is set. Jest/Vitest pending,
 skipped, and todo assertions are reported as skipped because their JSON summary
 does not reliably distinguish deselection from skipping. Use `--pytest-notes`
 and `--jest-notes` to explain exclusions and skips. The default abstention
 limits the report to the supplied summaries; it does not claim coverage of
 other checks, integration behavior, or runtime safety.
+
+The `runner` describes the CI job's OS and primary language/runtime version,
+not every suite's runtime. Set `--language` and `--language-version` explicitly
+for mixed-language jobs. The emitter infers Python for JUnit-only input and
+JavaScript for Jest/Vitest-only input; non-Python versions must be supplied
+with `--language-version` or `EVAL_REPORT_LANGUAGE_VERSION`. Use
+`EVAL_REPORT_LANGUAGE` for the environment override; the locale variable
+`LANGUAGE` is intentionally ignored.
 
 ## Wire into GitHub Actions
 
@@ -47,19 +57,26 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12.8"
-      - run: python -m pip install pytest
+      - run: python -m pip install pytest==8.3.5 jsonschema==4.26.0
       - name: Run tests
+        env:
+          EVAL_REPORT_PYTEST_DESELECTED_FILE: reports/pytest-deselected.json
+          PYTHONPATH: scripts
         run: |
           mkdir -p reports
-          pytest --junitxml=reports/junit.xml
+          pytest -p pytest_eval_report_plugin --junitxml=reports/junit.xml
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: junit-xml
-          path: reports/junit.xml
+          path: |
+            reports/junit.xml
+            reports/pytest-deselected.json
           if-no-files-found: error
 
   publish-eval-report:
@@ -73,6 +90,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12.8"
@@ -81,7 +100,12 @@ jobs:
           name: junit-xml
           path: reports
       - name: Emit report from this run's JUnit output
-        run: python scripts/emit_eval_report.py --junit-xml reports/junit.xml
+        run: >-
+          python scripts/emit_eval_report.py
+          --junit-xml reports/junit.xml
+          --pytest-deselected-file reports/pytest-deselected.json
+          --language Python
+          --language-version 3.12.8
       - name: Publish report to eval-reports
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -89,15 +113,20 @@ jobs:
 ```
 
 The emitter reads `GITHUB_REPOSITORY`, `GITHUB_SHA`, and `GITHUB_REF` from the
-Actions environment, and records the actual runner OS and Python version. For
-additional test runners, pass both summaries to the emitter or adapt the job to
-preserve each runner's own output. Add `--pytest-deselected` only when that
-count is available from the pytest run, and provide notes describing why tests
-were deselected or skipped.
+Actions environment, and records the actual runner OS and explicitly selected
+primary language/version. The report artifact contains both JUnit XML and the
+pytest hook's count file from the same run. For additional test runners, pass
+their summaries to the emitter and set runner metadata to the job's actual
+primary runtime. The `format: date-time` schema keyword is an annotation by
+default in JSON Schema 2020-12; independent schema consumers must enable
+date-time format assertion. The emitter's built-in validator always checks
+calendar validity.
 
 The publish helper refuses any event other than a `push` to
 `refs/heads/main`. It creates or updates only the orphan `eval-reports` branch,
-committing only `eval_report.json`; it never checks out or pushes to `main`.
+and refuses an existing branch that shares history with `main` or contains
+files other than `eval_report.json`. Identical reports are a successful no-op.
+It never checks out or pushes to `main`.
 The resulting report is available at:
 
 ```text
