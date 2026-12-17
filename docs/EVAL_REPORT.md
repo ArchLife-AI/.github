@@ -9,6 +9,9 @@ report does not cover. Suite counts are non-negative integers; status is
 `pass`, `fail`, `partial`, or `not_run`. `notes` is required when tests failed,
 were skipped or deselected, or a suite is partial/failed.
 
+[`examples/eval_report.json`](../examples/eval_report.json) is generated from
+this repository's actual local pytest JUnit output; it is not a hosted CI result.
+
 `scripts/emit_eval_report.py` uses only the Python standard library. Pass it one
 or both of `--junit-xml` (pytest JUnit XML) and `--jest-json` (Jest/Vitest JSON
 summary). It validates its output against the schema with a small built-in
