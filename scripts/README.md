@@ -6,7 +6,9 @@
 Jest/Vitest JSON summary, and validates it against
 `schemas/eval_report.schema.json`. For pytest, also pass the actual deselected
 count with `--pytest-deselected` or a JSON count file from
-`pytest_eval_report_plugin.py`; JUnit XML does not contain this count.
+`pytest_eval_report_plugin.py`; JUnit XML does not contain this count. Pass
+`--ci-job-status failure` when the CI job itself failed, even if a test summary
+is green.
 
 `publish_eval_report.sh` publishes only `eval_report.json` to the orphan
 `eval-reports` branch. It refuses to run except for a `push` to `main`, and

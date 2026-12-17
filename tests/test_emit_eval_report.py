@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -303,6 +304,53 @@ def test_jest_only_infers_javascript_and_requires_runtime_version(tmp_path):
     assert report["overall_status"] == "fail"
 
 
+def test_jest_runner_failure_and_failed_ci_job_cannot_report_pass(tmp_path):
+    result, output = run_emitter(
+        tmp_path,
+        "--jest-json",
+        FIXTURES / "jest-success-false.json",
+        "--language-version",
+        "22.12.0",
+    )
+    assert result.returncode == 0, result.stderr
+    report = json.loads(output.read_text(encoding="utf-8"))
+    assert report["suites"][0]["passed"] == 1
+    assert report["suites"][0]["failed"] == 0
+    assert report["suites"][0]["status"] == "fail"
+    assert "success=false" in report["suites"][0]["notes"]
+    assert report["overall_status"] == "fail"
+
+    passing_summary = tmp_path / "passing-summary.json"
+    passing_summary.write_text(
+        json.dumps(
+            {
+                "success": True,
+                "numTotalTests": 1,
+                "numPassedTests": 1,
+                "numFailedTests": 0,
+                "numPendingTests": 0,
+                "numTodoTests": 0,
+            }
+        ),
+        encoding="utf-8",
+    )
+    result, output = run_emitter(
+        tmp_path,
+        "--jest-json",
+        passing_summary,
+        "--language-version",
+        "22.12.0",
+        "--ci-job-status",
+        "failure",
+    )
+    assert result.returncode == 0, result.stderr
+    report = json.loads(output.read_text(encoding="utf-8"))
+    assert report["suites"][0]["status"] == "pass"
+    assert report["suites"][1]["name"] == "CI job"
+    assert report["suites"][1]["status"] == "fail"
+    assert report["overall_status"] == "fail"
+
+
 def test_empty_abstention_is_rejected(tmp_path):
     result, output = run_emitter(
         tmp_path,
@@ -405,6 +453,43 @@ def test_publisher_creates_and_updates_only_orphan_branch(tmp_path):
         ).stdout.strip()
         == "true"
     )
+    credential_helper = tmp_path / "recording-credential-helper.sh"
+    credential_helper_log = tmp_path / "credential-helper.log"
+    credential_helper.write_text(
+        "#!/bin/sh\n"
+        "printf '%s\\n' \"$1\" >> \"$CREDENTIAL_HELPER_LOG\"\n"
+        "cat >/dev/null\n"
+        "if [ \"$1\" = get ]; then\n"
+        "  printf 'username=synthetic\\npassword=%s\\n' \"${GITHUB_TOKEN:-}\"\n"
+        "fi\n",
+        encoding="utf-8",
+    )
+    credential_helper.chmod(0o755)
+    subprocess.run(
+        [
+            "git",
+            "config",
+            "credential.helper",
+            "!" + shlex.quote(str(credential_helper)),
+        ],
+        cwd=clone,
+        check=True,
+    )
+    git_wrapper_dir = tmp_path / "git-wrapper"
+    git_wrapper_dir.mkdir()
+    git_call_log = tmp_path / "git-calls.log"
+    git_wrapper = git_wrapper_dir / "git"
+    real_git = shutil.which("git")
+    assert real_git
+    git_wrapper.write_text(
+        "#!/bin/sh\n"
+        "printf 'token=%s askpass=%s %s\\n' "
+        "\"${GITHUB_TOKEN:+present}\" \"${GIT_ASKPASS:+present}\" \"$*\" "
+        ">>\"$GIT_CALL_LOG\"\n"
+        "exec " + shlex.quote(real_git) + " \"$@\"\n",
+        encoding="utf-8",
+    )
+    git_wrapper.chmod(0o755)
 
     report.write_text('{"run": 1}\n', encoding="utf-8")
     token = "synthetic-token-never-persist-this"
@@ -418,8 +503,13 @@ def test_publisher_creates_and_updates_only_orphan_branch(tmp_path):
             "GIT_CONFIG_COUNT": "1",
             "GIT_CONFIG_KEY_0": "url.{}.insteadOf".format(bare.as_uri()),
             "GIT_CONFIG_VALUE_0": "https://github.com/ArchLife-AI/.github.git",
+            "GIT_CALL_LOG": str(git_call_log),
+            "CREDENTIAL_HELPER_LOG": str(credential_helper_log),
+            "PATH": str(git_wrapper_dir) + os.pathsep + os.environ.get("PATH", ""),
+            "GIT_ASKPASS": "inherited-askpass-must-not-be-used",
         }
     )
+    env.pop("PUSH_TOKEN", None)
     main_sha = subprocess.run(
         ["git", "--git-dir", str(bare), "rev-parse", "refs/heads/main"],
         check=True,
@@ -440,6 +530,28 @@ def test_publisher_creates_and_updates_only_orphan_branch(tmp_path):
     result = publish()
     assert result.returncode == 0, result.stdout + result.stderr
     assert token not in result.stdout + result.stderr
+    calls = git_call_log.read_text(encoding="utf-8").splitlines()
+    network_calls = [
+        line
+        for line in calls
+        if any(
+            " {} ".format(command) in line
+            for command in ("ls-remote", "fetch", "push")
+        )
+    ]
+    assert network_calls
+    assert all("-c credential.helper=" in line for line in network_calls)
+    assert all(
+        "token= askpass= " in line
+        for line in network_calls
+        if " ls-remote " in line or " fetch " in line
+    )
+    assert all(
+        "token=present askpass=present " in line
+        for line in network_calls
+        if " push " in line
+    )
+    assert not credential_helper_log.exists()
     branch_sha = subprocess.run(
         ["git", "--git-dir", str(bare), "rev-parse", "refs/heads/eval-reports"],
         check=True,
@@ -498,6 +610,7 @@ def test_publisher_creates_and_updates_only_orphan_branch(tmp_path):
     no_op = publish()
     assert no_op.returncode == 0, no_op.stdout + no_op.stderr
     assert "unchanged" in no_op.stdout
+    assert sum(" push " in line for line in git_call_log.read_text().splitlines()) == 1
     assert (
         subprocess.run(
             ["git", "--git-dir", str(bare), "rev-parse", "refs/heads/eval-reports"],
@@ -512,6 +625,7 @@ def test_publisher_creates_and_updates_only_orphan_branch(tmp_path):
     update = publish()
     assert update.returncode == 0, update.stdout + update.stderr
     assert token not in update.stdout + update.stderr
+    assert not credential_helper_log.exists()
     assert (
         subprocess.run(
             [

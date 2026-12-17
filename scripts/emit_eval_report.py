@@ -219,6 +219,12 @@ def _read_test_json(path, deselected, notes):
         summary = json.load(source)
     if not isinstance(summary, dict):
         raise ValueError("test JSON summary must be an object")
+    if "success" in summary and not isinstance(summary["success"], bool):
+        raise ValueError("test JSON summary success must be a boolean")
+    summary_failed = summary.get("success") is False
+    runner_failure_notes = []
+    if summary_failed:
+        runner_failure_notes.append("Jest/Vitest summary reports success=false")
 
     count_fields = (
         "numPassedTests",
@@ -238,15 +244,22 @@ def _read_test_json(path, deselected, notes):
             raise ValueError(
                 "numTotalTests does not match passed, failed, pending, and todo counts"
             )
-        runner_failed = _json_count(summary, "numFailedTestSuites") > 0
+        failed_suites = _json_count(summary, "numFailedTestSuites")
+        runner_failed = summary_failed or failed_suites > 0
+        if failed_suites:
+            runner_failure_notes.append(
+                "{} test suite(s) reported failure".format(failed_suites)
+            )
     elif isinstance(summary.get("testResults"), list):
         counts = {"passed": 0, "failed": 0, "skipped": 0}
-        runner_failed = False
+        runner_failed = summary_failed
+        failed_files = 0
         for result in summary["testResults"]:
             if not isinstance(result, dict):
                 raise ValueError("each testResults item must be an object")
             if result.get("status") == "failed":
                 runner_failed = True
+                failed_files += 1
             for assertion in result.get("assertionResults", []):
                 if not isinstance(assertion, dict):
                     raise ValueError("each assertionResults item must be an object")
@@ -264,9 +277,17 @@ def _read_test_json(path, deselected, notes):
         passed = counts["passed"]
         failed = counts["failed"]
         skipped = counts["skipped"]
+        if failed_files:
+            runner_failure_notes.append(
+                "{} test file(s) reported failure".format(failed_files)
+            )
     else:
         raise ValueError("test JSON summary has no supported test-count fields")
 
+    if runner_failure_notes:
+        notes = "; ".join(
+            note for note in (notes, "; ".join(runner_failure_notes)) if note
+        )
     counts = {
         "passed": passed,
         "failed": failed,
@@ -321,6 +342,11 @@ def _parse_args(argv):
             "Only the supplied test-runner summaries are covered; other tests, "
             "checks, and runtime behavior are not evaluated."
         ),
+    )
+    parser.add_argument(
+        "--ci-job-status",
+        choices=("success", "failure"),
+        help="host CI job result; a failure is reported even if summaries pass",
     )
     parser.add_argument(
         "--schema", default=str(DEFAULT_SCHEMA), help="JSON schema path"
@@ -398,6 +424,23 @@ def main(argv=None):
             )
         if args.jest_json:
             suites.append(_read_test_json(args.jest_json, 0, args.jest_notes))
+        if args.ci_job_status == "failure" and not any(
+            suite["status"] == "fail" for suite in suites
+        ):
+            suites.append(
+                {
+                    "name": "CI job",
+                    "status": "fail",
+                    "passed": 0,
+                    "failed": 0,
+                    "skipped": 0,
+                    "deselected": 0,
+                    "notes": (
+                        "The CI test job reported failure even though the supplied "
+                        "test summaries contain no failed test count."
+                    ),
+                }
+            )
 
         statuses = [suite["status"] for suite in suites]
         if "fail" in statuses:

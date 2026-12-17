@@ -20,7 +20,9 @@ only from those inputs. JUnit XML does not include pytest deselections, so a
 JUnit input must be paired with `--pytest-deselected` or
 `--pytest-deselected-file`; never estimate or infer that number. The included
 `scripts/pytest_eval_report_plugin.py` writes the actual deselection count as
-JSON when `EVAL_REPORT_PYTEST_DESELECTED_FILE` is set. Jest/Vitest pending,
+JSON when `EVAL_REPORT_PYTEST_DESELECTED_FILE` is set. A Jest/Vitest summary
+with `success: false` is reported as failed even if its test counts show no
+failed assertions. Jest/Vitest pending,
 skipped, and todo assertions are reported as skipped because their JSON summary
 does not reliably distinguish deselection from skipping. Use `--pytest-notes`
 and `--jest-notes` to explain exclusions and skips. The default abstention
@@ -39,8 +41,10 @@ with `--language-version` or `EVAL_REPORT_LANGUAGE_VERSION`. Use
 
 Keep the test job read-only. Put report publication in a separate job that
 runs only for pushes to `main`, and grant `contents: write` only to that job.
-The artifact transfers the JUnit output from the actual test run to the
-publisher job:
+Both jobs fetch the exact event SHA anonymously because this repository is
+public; no checkout action writes a temporary authorization header. The
+artifact transfers the JUnit output and actual deselection count from the test
+run to the publisher job:
 
 ```yaml
 name: Tests and evaluation report
@@ -56,9 +60,15 @@ jobs:
   tests:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
+      - name: Fetch event commit anonymously
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_SHA: ${{ github.sha }}
+        run: |
+          git init .
+          GIT_TERMINAL_PROMPT=0 git -c credential.helper= fetch --no-tags --depth=1 \
+            "https://github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12.8"
@@ -89,9 +99,15 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
+      - name: Fetch event commit anonymously
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_SHA: ${{ github.sha }}
+        run: |
+          git init .
+          GIT_TERMINAL_PROMPT=0 git -c credential.helper= fetch --no-tags --depth=1 \
+            "https://github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12.8"
@@ -106,6 +122,7 @@ jobs:
           --pytest-deselected-file reports/pytest-deselected.json
           --language Python
           --language-version 3.12.8
+          --ci-job-status "${{ needs.tests.result }}"
       - name: Publish report to eval-reports
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -114,19 +131,21 @@ jobs:
 
 The emitter reads `GITHUB_REPOSITORY`, `GITHUB_SHA`, and `GITHUB_REF` from the
 Actions environment, and records the actual runner OS and explicitly selected
-primary language/version. The report artifact contains both JUnit XML and the
-pytest hook's count file from the same run. For additional test runners, pass
-their summaries to the emitter and set runner metadata to the job's actual
-primary runtime. The `format: date-time` schema keyword is an annotation by
-default in JSON Schema 2020-12; independent schema consumers must enable
-date-time format assertion. The emitter's built-in validator always checks
-calendar validity.
+primary language/version. `--ci-job-status` propagates a failed test job into
+the report even if the runner summary appears green. The report artifact
+contains both JUnit XML and the pytest hook's count file from the same run. For
+additional test runners, pass their summaries to the emitter and set runner
+metadata to the job's actual primary runtime. The `format: date-time` schema
+keyword is an annotation by default in JSON Schema 2020-12; independent schema
+consumers must enable date-time format assertion. The emitter's built-in
+validator always checks calendar validity.
 
-The publish helper refuses any event other than a `push` to
-`refs/heads/main`. It creates or updates only the orphan `eval-reports` branch,
-and refuses an existing branch that shares history with `main` or contains
-files other than `eval_report.json`. Identical reports are a successful no-op.
-It never checks out or pushes to `main`.
+The publish helper uses its token only for the report-branch push and disables
+Git credential helpers for every network operation. It refuses any event
+other than a `push` to `refs/heads/main`. It creates or updates only the orphan
+`eval-reports` branch, and refuses an existing branch that shares history with
+`main` or contains files other than `eval_report.json`. Identical reports are a
+successful no-op. It never checks out or pushes to `main`.
 The resulting report is available at:
 
 ```text

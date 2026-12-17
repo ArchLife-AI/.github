@@ -21,6 +21,10 @@ if [ -z "${GITHUB_REPOSITORY:-}" ]; then
   exit 1
 fi
 
+unset PUSH_TOKEN
+PUSH_TOKEN="$GITHUB_TOKEN"
+unset GITHUB_TOKEN
+
 REPORT_PATH="${1:-eval_report.json}"
 if [ ! -f "$REPORT_PATH" ]; then
   printf 'Error: report file not found: %s\n' "$REPORT_PATH" >&2
@@ -57,18 +61,20 @@ esac
 EOF
 chmod 700 "$ASKPASS"
 
-export GIT_ASKPASS="$ASKPASS"
+unset GIT_ASKPASS
 export GIT_TERMINAL_PROMPT=0
 REMOTE_URL="https://github.com/${GITHUB_REPOSITORY}.git"
 SOURCE_SHA="$(git -C "$REPO_ROOT" rev-parse HEAD)"
 
 git -C "$REPO_ROOT" worktree add --detach "$WORKTREE" HEAD >/dev/null
-if git -C "$REPO_ROOT" ls-remote --exit-code "$REMOTE_URL" refs/heads/eval-reports >/dev/null 2>&1; then
-  git -C "$WORKTREE" fetch "$REMOTE_URL" \
+if git -C "$REPO_ROOT" -c credential.helper= ls-remote --exit-code \
+  "$REMOTE_URL" refs/heads/eval-reports >/dev/null 2>&1; then
+  git -C "$WORKTREE" -c credential.helper= fetch "$REMOTE_URL" \
     +refs/heads/eval-reports:refs/remotes/publish/eval-reports
   git -C "$WORKTREE" checkout -B eval-reports refs/remotes/publish/eval-reports
   if [ "$(git -C "$WORKTREE" rev-parse --is-shallow-repository)" = "true" ]; then
-    git -C "$WORKTREE" fetch --unshallow "$REMOTE_URL" refs/heads/main
+    git -C "$WORKTREE" -c credential.helper= fetch --unshallow \
+      "$REMOTE_URL" refs/heads/main
   fi
   EXISTING_FILES="$(git -C "$WORKTREE" ls-tree -r --name-only refs/remotes/publish/eval-reports)"
   if [ "$EXISTING_FILES" != "eval_report.json" ]; then
@@ -101,4 +107,6 @@ fi
 git -C "$WORKTREE" -c user.name="github-actions[bot]" \
   -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
   commit -m "Publish evaluation report"
-git -C "$WORKTREE" push "$REMOTE_URL" HEAD:refs/heads/eval-reports
+GITHUB_TOKEN="$PUSH_TOKEN" GIT_ASKPASS="$ASKPASS" \
+  git -C "$WORKTREE" -c credential.helper= push \
+    "$REMOTE_URL" HEAD:refs/heads/eval-reports
