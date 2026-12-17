@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites tests="5" failures="1" errors="0" skipped="1">
+  <testsuite name="synthetic" tests="5" failures="1" errors="0" skipped="1">
+    <testcase classname="sample" name="passes-one" />
+    <testcase classname="sample" name="passes-two" />
+    <testcase classname="sample" name="passes-three" />
+    <testcase classname="sample" name="skipped">
+      <skipped message="synthetic optional case" />
+    </testcase>
+    <testcase classname="sample" name="fails">
+      <failure message="synthetic assertion failure">expected false</failure>
+    </testcase>
+  </testsuite>
+</testsuites>

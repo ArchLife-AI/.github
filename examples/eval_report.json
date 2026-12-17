@@ -1,0 +1,24 @@
+{
+  "schema_version": "1.0",
+  "repo": "ArchLife-AI/.github",
+  "commit_sha": "e77fd7efb70759b26de27fb86973c538f8afde58",
+  "ref": "refs/heads/feat/eval-report-schema",
+  "generated_at": "2026-12-17T17:45:46Z",
+  "runner": {
+    "os": "Darwin",
+    "language": "Python",
+    "language_version": "3.12.16"
+  },
+  "suites": [
+    {
+      "name": "pytest",
+      "status": "pass",
+      "passed": 12,
+      "failed": 0,
+      "skipped": 0,
+      "deselected": 0
+    }
+  ],
+  "overall_status": "pass",
+  "abstention": "Generated from this commit's actual local pytest run only; hosted CI publishing and other checks are not evaluated."
+}
