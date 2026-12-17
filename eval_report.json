@@ -1,0 +1,24 @@
+{
+  "schema_version": "1.0",
+  "repo": "ArchLife-AI/.github",
+  "commit_sha": "013ce3de50198f71da88f4ddc93751d234af2d1d",
+  "ref": "refs/heads/main",
+  "generated_at": "2026-12-17T18:08:54Z",
+  "runner": {
+    "os": "Linux",
+    "language": "Python",
+    "language_version": "3.12.8"
+  },
+  "suites": [
+    {
+      "name": "pytest",
+      "status": "pass",
+      "passed": 12,
+      "failed": 0,
+      "skipped": 0,
+      "deselected": 0
+    }
+  ],
+  "overall_status": "pass",
+  "abstention": "Only the supplied test-runner summaries are covered; other tests, checks, and runtime behavior are not evaluated."
+}
